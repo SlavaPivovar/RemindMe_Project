@@ -306,16 +306,18 @@ class TelegramBot:
             return  # чернетки в групу не потрапляють
         text, markup = self.card(order), self.card_markup(order)
         if link is None:
-            message_id = self._send(text, reply_markup=markup)
-            self.links["orders"][number] = {"message_id": message_id, "status": order.status, "text": text,
-                                            "markup": markup, "assignee": order.assignee}
-            self._remember(message_id, number)
+            self._post_card(number, order)
             return
         if text != link["text"] or markup != link.get("markup"):
             try:
                 self.api.call("editMessageText", chat_id=self.chat_id, message_id=link["message_id"], text=text,
                               parse_mode="HTML", reply_markup=markup)
             except TelegramError as exc:
+                if "message to edit not found" in str(exc):
+                    # Картку видалили в групі — надсилаємо нову, інакше повтор кожні пів хвилини безкінечно.
+                    del self.links["orders"][number]
+                    self._post_card(number, order)
+                    return
                 if "not modified" not in str(exc):
                     raise
             link["text"], link["markup"] = text, markup
@@ -334,6 +336,13 @@ class TelegramBot:
                 self._remember(self._send(f"👤 {escape(number)}: відповідальний — <b>{escape(order.assignee)}</b>",
                                           link["message_id"]), number)
             link["assignee"] = order.assignee
+
+    def _post_card(self, number: str, order) -> None:
+        text, markup = self.card(order), self.card_markup(order)
+        message_id = self._send(text, reply_markup=markup)
+        self.links["orders"][number] = {"message_id": message_id, "status": order.status, "text": text,
+                                        "markup": markup, "assignee": order.assignee}
+        self._remember(message_id, number)
 
     def _run_task(self, kind: str, number: str, payload) -> None:
         if kind == "booking":

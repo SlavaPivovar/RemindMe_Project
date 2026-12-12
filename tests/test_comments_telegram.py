@@ -222,3 +222,28 @@ def test_comment_waits_for_card_when_offline(tmp_path, session):
     bot.flush()
     texts = [b["text"] for b in fake.sent()]
     assert number in texts[0] and "Перший коментар" in texts[1]
+
+
+def test_deleted_card_is_reposted_not_retried_forever(tmp_path, session):
+    fake, bot = make(tmp_path, session)
+    fill(session)
+    session.save_order("прийнято")
+    bot.flush()
+    old_id = fake.next_id
+    original = fake.handler
+
+    def gone(request):
+        if request.url.path.endswith("/editMessageText"):
+            return httpx.Response(400, json={"ok": False, "description": "Bad Request: message to edit not found"})
+        return original(request)
+
+    bot.api.http = httpx.Client(transport=httpx.MockTransport(gone))
+    session.order.set_status("в роботі")
+    session.store.save(session.order)
+    bot.flush()
+    card = fake.sent()[-1]
+    assert "ЗН-" in card["text"] and "в роботі" in card["text"]  # нова картка з актуальним статусом
+    assert bot.links["orders"][session.order.number]["message_id"] == fake.next_id != old_id
+    calls = len(fake.calls)
+    bot.flush()  # більше нічого не повторюємо
+    assert len(fake.calls) == calls
